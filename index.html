@@ -1717,7 +1717,7 @@ function stPZ(p, pd, P, ctx, base) {
   const ev = structureEvents(p).events, bosLv = ev.filter(e => e.dir === 1).map(e => e.level), pivLo = p.piv.lo.map(x => p.l[x]);
   const k = i, e50 = p.e50[k], e200 = p.e200[k];
   const emaScore = c > e50 && c > e200 && e50 > e200 ? 25 : (c > e50 || c > e200) ? 12 : 0;
-  const zs = pzZones(p, at).filter(z => z.hi < c * 1.002 + 0 && z.lo <= c && (c - z.hi) <= 5 * at).map(z => {
+  const zs = pzZones(p, at).filter(z => z.lo <= c && (c - z.hi) <= 5 * at).map(z => {
     const fresh = z.tests === 0 ? 30 : z.tests === 1 ? 15 : 0;
     const near = lvls => lvls.some(L => L >= z.lo - 0.25 * at && L <= z.hi + 0.25 * at) ? 25 : lvls.some(L => Math.abs(L - (z.lo + z.hi) / 2) <= at) ? 12 : 0;
     const conf = Math.max(near(bosLv), near(pivLo.filter((_, q) => p.piv.lo[q] < z.idx)));
@@ -1754,12 +1754,12 @@ function zigzag(p) {
   return z;
 }
 const HC_PAT = [
-  { name: "Bat", b: [0.382, 0.5], xa: [0.886], ext: [1.618, 2.618], dBelowX: false },
-  { name: "Gartley", b: [0.58, 0.66], xa: [0.786], ext: [1.272, 1.618], dBelowX: false },
-  { name: "Cypher", b: [0.382, 0.618], c: [1.272, 1.414], xc: 0.786, dBelowX: false },
-  { name: "Butterfly", b: [0.75, 0.82], xa: [1.272, 1.618], ext: [1.618, 2.618], dBelowX: true },
-  { name: "Crab", b: [0.382, 0.618], xa: [1.618], ext: [2.24, 3.618], dBelowX: true },
-  { name: "Deep Crab", b: [0.85, 0.92], xa: [1.618], ext: [2.24, 3.618], dBelowX: true }
+  { name: "Bat", b: [0.382, 0.5], xa: [0.886], ext: [1.618, 2.618], dBelowX: false, minRR: 2 },
+  { name: "Gartley", b: [0.58, 0.66], xa: [0.786], ext: [1.272, 1.618], dBelowX: false, minRR: 1.5 },
+  { name: "Cypher", b: [0.382, 0.618], c: [1.272, 1.414], xc: 0.786, dBelowX: false, minRR: 1.5 },
+  { name: "Butterfly", b: [0.75, 0.82], xa: [1.272, 1.618], ext: [1.618, 2.618], dBelowX: true, minRR: 2.5 },
+  { name: "Crab", b: [0.382, 0.618], xa: [1.618], ext: [2.24, 3.618], dBelowX: true, minRR: 3 },
+  { name: "Deep Crab", b: [0.85, 0.92], xa: [1.618], ext: [2.24, 3.618], dBelowX: true, minRR: 3 }
 ];
 const EXT_FIB = [1.13, 1.272, 1.414, 1.618, 2.0, 2.24, 2.618, 3.14, 3.618];
 function hcMaxW(sym) { return /^(BTC|ETH)USDT$/.test(sym) ? 0.02 : 0.04; }
@@ -1771,22 +1771,27 @@ function hcFind(p, sym) {
     for (const pt of HC_PAT) {
       if (bR < pt.b[0] - 0.02 || bR > pt.b[1] + 0.02) continue;
       let dLv, ext;
-      if (pt.c) { if (cR < pt.c[0] - 0.03 || cR > pt.c[1] + 0.03) continue; dLv = [C.px - pt.xc * (C.px - X.px)]; ext = EXT_FIB.map(e => C.px - e * BC); }
+      const cX = (C.px - X.px) / XA; // Cypher: C is measured from XA and must exceed A (KB: "C 1.272–1.414 dari XA")
+      if (pt.c) { if (cX < pt.c[0] - 0.03 || cX > pt.c[1] + 0.03) continue; dLv = [C.px - pt.xc * (C.px - X.px)]; ext = EXT_FIB.map(e => C.px - e * BC); }
       else { if (cR < 0.382 - 0.02 || cR > 0.886 + 0.02) continue; dLv = pt.xa.map(r => A.px - r * XA); ext = EXT_FIB.filter(e => e >= pt.ext[0] - 0.01 && e <= pt.ext[1] + 0.01).map(e => C.px - e * BC); }
       let best = null;
       for (const d of dLv) for (const e of ext) { const w = Math.abs(d - e) / d; if (w <= maxW && (!best || w < best.w)) best = { d, e, w }; }
+      // the KB gives the BC extension as a RANGE: an XA level inside that range is a valid convergence even when no single Fib number sits next to it
+      let inRange = false;
+      if (!best && pt.ext) { const rLo = C.px - pt.ext[1] * BC, rHi = C.px - pt.ext[0] * BC; for (const d of dLv) if (d >= rLo && d <= rHi) { best = { d, e: d, w: 0 }; inRange = true; break; } }
       if (!best) continue;
-      let lo = Math.min(best.d, best.e), hi = Math.max(best.d, best.e); const els = ["XA " + (pt.c ? "0.786 XC" : pt.xa.join("/")), "BC extension"];
+      let lo = Math.min(best.d, best.e), hi = Math.max(best.d, best.e); const els = ["XA " + (pt.c ? "0.786 XC" : pt.xa.join("/")), inRange ? `BC extension range ${pt.ext.join("–")}` : "BC extension"];
+      if (inRange) { lo = best.d * (1 - maxW / 4); hi = best.d * (1 + maxW / 4); }
       const abcd = C.px - AB; if (abcd >= lo * (1 - maxW / 2) && abcd <= hi * (1 + maxW / 2)) { lo = Math.min(lo, abcd); hi = Math.max(hi, abcd); els.push("AB=CD"); }
       if ((hi - lo) / lo > maxW * 1.25) continue;
       if (hi - lo < 0.002 * hi) { const m = (hi + lo) / 2; lo = m * 0.998; hi = m * 1.002; }
       if (!pt.dBelowX && lo <= X.px) continue;
-      found.push({ pattern: pt.name, X, A, B, C, D: D || null, lo, hi, els, bR, cR, dBelowX: pt.dBelowX, cypher: !!pt.c });
+      found.push({ pattern: pt.name, X, A, B, C, D: D || null, lo, hi, els, bR, cR: pt.c ? cX : cR, dBelowX: pt.dBelowX, cypher: !!pt.c, minRR: pt.minRR });
     }
     // plain ABCD (no X): BC 0.382-0.886 of AB, CD 1.272/1.618 of BC, AB=CD
     if (cR >= 0.362 && cR <= 0.906) {
       const abcd = C.px - AB, maxW2 = hcMaxW(sym);
-      for (const e of [1.272, 1.618]) { const d = C.px - e * BC, w = Math.abs(d - abcd) / abcd; if (w <= maxW2) { found.push({ pattern: "ABCD", X: null, A, B, C, D: D || null, lo: Math.min(d, abcd), hi: Math.max(d, abcd), els: [`CD ${e} × BC`, "AB=CD"], bR: null, cR, dBelowX: true, cypher: false }); break; } }
+      for (const e of [1.272, 1.618]) { const d = C.px - e * BC, w = Math.abs(d - abcd) / abcd; if (w <= maxW2) { found.push({ pattern: "ABCD", X: null, A, B, C, D: D || null, lo: Math.min(d, abcd), hi: Math.max(d, abcd), els: [`CD ${e} × BC`, "AB=CD"], bR: null, cR, dBelowX: true, cypher: false, minRR: 1.5 }); break; } }
     }
   };
   if (z.length >= 4 && z[z.length - 1].t === "H") { const [X, A, B, C] = z.slice(-4); if (X.t === "L") tryPts(X, A, B, C, null); }
@@ -1808,12 +1813,14 @@ function stHC(p, pd, P, ctx, base) {
   pats.sort((a, b) => (b.els.length - a.els.length) || (Math.abs((c - (a.lo + a.hi) / 2)) - Math.abs((c - (b.lo + b.hi) / 2))) || prio.indexOf(a.pattern) - prio.indexOf(b.pattern));
   const f = pats[0], mid = (f.lo + f.hi) / 2, stopPct = (P.hcStopPct != null ? P.hcStopPct : 2.5) / 100;
   const invalid = f.X && !f.dBelowX ? f.X.px : f.lo;
-  const stop = invalid * (1 - stopPct);
+  // KB: stop 2–3% beyond X (crypto); exercise in ch. 5: compare with an ATR stop and keep the WIDER one
+  const xStop = invalid * (1 - stopPct), atrStop = f.lo - 1.5 * at, stop = Math.min(xStop, atrStop), stopSrc = stop === xStop ? (f.X && !f.dBelowX ? "X-based" : "PRZ-based") : "ATR-based (1.5× ATR below PRZ)";
   const Dref = f.D ? Math.min(f.D.px, mid) : mid, top = f.cypher ? f.C.px : f.A.px, leg = top - Dref;
   const t1 = { px: Dref + 0.382 * leg, src: f.cypher ? "0.382 CD" : "0.382 AD" }, t2 = { px: Dref + 0.618 * leg, src: f.cypher ? "0.618 CD" : "0.618 AD" }, t3 = { px: top, src: f.cypher ? "point C" : "point A" };
-  rows.push(row("Pattern", `Bullish ${f.pattern}${f.bR != null ? ` · B ${f.bR.toFixed(3)} XA` : ""} · C ${f.cR.toFixed(3)}${f.cypher ? "× AB (beyond A)" : " AB"}${f.D ? " · D printed" : " · D forming"}`, true));
+  rows.push(row("Pattern", `Bullish ${f.pattern}${f.bR != null ? ` · B ${f.bR.toFixed(3)} XA` : ""} · C ${f.cR.toFixed(3)}${f.cypher ? " XA (beyond A)" : " AB"}${f.D ? " · D printed" : " · D forming"} · min R:R ${f.minRR}`, true));
   rows.push(row("PRZ", `${fp(f.lo)}–${fp(f.hi)} (${((f.hi - f.lo) / f.lo * 100).toFixed(2)}%) · ${f.els.join(" + ")}`, f.els.length >= 2));
-  rows.push(row("Invalidation", f.X && !f.dBelowX ? `Close below X ${fp(f.X.px)}; stop ${(stopPct * 100).toFixed(1)}% beyond X` : `Close below the PRZ; stop ${(stopPct * 100).toFixed(1)}% below the PRZ low`, null));
+  rows.push(row("Invalidation", `${f.X && !f.dBelowX ? `Close below X ${fp(f.X.px)}` : "Close below the PRZ"} · stop ${fp(stop)} = wider of ${(stopPct * 100).toFixed(1)}% beyond ${f.X && !f.dBelowX ? "X" : "the PRZ low"} and 1.5× ATR (${stopSrc})`, null));
+  if (f.pattern === "ABCD") rows.push(row("ABCD", "Base pattern only: entry after confirmation, no resting limit", null));
   const conf = [`Bullish ${f.pattern} PRZ`, `${f.els.length} Fibonacci elements`]; if (dB.state === "strong") conf.push("Daily EMA bias bullish");
   const judge = ({ ltf, ltfOk }) => {
     const touched = Math.min(p.l[i], p.l[i - 1], p.l[i - 2]) <= f.hi;
@@ -1823,7 +1830,7 @@ function stHC(p, pd, P, ctx, base) {
     const list = [pat && touched ? pat : null, div ? "RSI divergence / oversold" : null, vs ? "Volume spike at PRZ" : null, ltfOk ? `Micro confirmation (${ltf.trigger})` : null].filter(Boolean);
     return { ok: touched && list.length >= 2, name: list.join(" + "), count: list.length, sizeMult: 1, detail: `Confirmators ${list.length}/4${list.length ? ": " + list.join(", ") : ""}. The book asks for at least 2 before a market entry; a limit at the PRZ middle is the swing-trader alternative.` };
   };
-  return { state: "ok", zone: { lo: f.lo, hi: f.hi, t: p.t[f.C.i], idx: f.C.i, tests: 0, from: f.C.i + 1 }, zoneKind: `${f.pattern} PRZ`, entry: mid, stop, tps: [t1, t2, t3], conf, rows, judge, gate: null, setup: `Bullish ${f.pattern}`, score: f.els.length, scoreMax: 3, pattern: { name: f.pattern, X: f.X && { px: f.X.px, t: p.t[f.X.i] }, A: { px: f.A.px, t: p.t[f.A.i] }, B: { px: f.B.px, t: p.t[f.B.i] }, C: { px: f.C.px, t: p.t[f.C.i] }, D: f.D && { px: f.D.px, t: p.t[f.D.i] } } };
+  return { state: "ok", zone: { lo: f.lo, hi: f.hi, t: p.t[f.C.i], idx: f.C.i, tests: 0, from: f.C.i + 1 }, zoneKind: `${f.pattern} PRZ`, entry: mid, stop, tps: [t1, t2, t3], conf, rows, judge, gate: null, minRR: f.minRR, allowLimit: f.pattern !== "ABCD", setup: `Bullish ${f.pattern}`, score: f.els.length, scoreMax: 3, pattern: { name: f.pattern, X: f.X && { px: f.X.px, t: p.t[f.X.i] }, A: { px: f.A.px, t: p.t[f.A.i] }, B: { px: f.B.px, t: p.t[f.B.i] }, C: { px: f.C.px, t: p.t[f.C.i] }, D: f.D && { px: f.D.px, t: p.t[f.D.i] } } };
 }
 
 /* ---------- 4. Ichimoku + Fibonacci ---------- */
@@ -1871,7 +1878,12 @@ function stIF(p, pd, P, ctx, base) {
   const sr = p.piv.hi.filter(x => x < li).some(x => inBand(p.h[x])) || p.piv.lo.filter(x => x > li).some(x => inBand(p.l[x]));
   const ichiSup = inBand(H.kij) || inBand(H.cloud.top);
   rows.push(row("Confluence in the 38.2–61.8 band", [ichiSup ? (inBand(H.kij) ? "Kijun" : "Kumo top") : null, sr ? "prior S/R" : null].filter(Boolean).join(" + ") || "none", ichiSup || sr));
-  const entry = F(0.5), stop = Math.min(F(0.786) - 0.25 * at, z.lo - 0.5 * at);
+  const entry = F(0.5), buf = 0.25 * at, swl = p.piv.lo.filter(x => x <= i - 3 && p.l[x] < z.lo).pop();
+  const sCand = [[H.kij - buf, "behind the Kijun"], [swl != null ? p.l[swl] - buf : null, "below the last swing low"], [H.cloud.top - buf, "back inside the Kumo"]].filter(x => x[0] != null && x[0] < z.lo - 0.1 * at && x[0] > F(1) - buf);
+  sCand.sort((a, b) => b[0] - a[0]); // nearest invalidation below the entry band
+  let [stop, stopSrc] = sCand[0] || [F(0.786) - buf, "below Fib 78.6% (fallback)"];
+  if (entry - stop < 0.5 * at) { stop = entry - 0.5 * at; stopSrc += ", widened to 0.5× ATR"; }
+  rows.push(row("Stop", `${fp(stop)} ${stopSrc} (+0.25× ATR buffer)`, true));
   const tps = [{ px: hi, src: "swing high (0%)" }, { px: lo + 1.272 * (hi - lo), src: "127.2% extension" }, { px: lo + 1.618 * (hi - lo), src: "161.8% extension" }];
   const gates = [];
   if (!dOk) gates.push("Daily direction not confirmed bullish (price must be above the Daily Kumo with Tenkan ≥ Kijun)");
@@ -1962,11 +1974,11 @@ function stPA(p, pd, P, ctx, base) {
   const bos = [...S4.events].reverse().find(e => e.dir === 1), cand = [];
   if (bos) {
     const L = bos.level; let held = true; for (let q = bos.i + 1; q < n; q++) if (p.c[q] < L - 0.5 * at) { held = false; break; }
-    if (held && L < c * 1.002) cand.push({ lo: L - 0.5 * at, hi: L + 0.15 * at, t: p.t[bos.i], idx: bos.i, kind: "BOS retest (old resistance → support)" });
+    if (held && L - 0.5 * at < c) cand.push({ lo: L - 0.5 * at, hi: L + 0.15 * at, t: p.t[bos.i], idx: bos.i, kind: "BOS retest (old resistance → support)" });
     let m = bos.from; for (let q = bos.from; q <= bos.i; q++) if (p.l[q] < p.l[m]) m = q;
     let ob = m; for (let q = m; q >= Math.max(0, m - 4); q--) if (p.c[q] < p.o[q]) { ob = q; break; }
     const dLo = p.l[ob], dHi = Math.max(p.o[ob], p.c[ob]); let broken = false; for (let q = ob + 1; q < n; q++) if (p.c[q] < dLo) { broken = true; break; }
-    if (!broken && dHi > dLo && dHi < c * 1.002) cand.push({ lo: dLo, hi: dHi, t: p.t[ob], idx: ob, kind: "Demand origin of the last impulse" });
+    if (!broken && dHi > dLo && dLo < c) cand.push({ lo: dLo, hi: dHi, t: p.t[ob], idx: ob, kind: "Demand origin of the last impulse" });
   }
   const hl = p.piv.lo.filter(x => x <= i - 3).pop();
   if (hl != null && p.l[hl] < c) cand.push({ lo: p.l[hl] - 0.1 * at, hi: p.l[hl] + 0.5 * at, t: p.t[hl], idx: hl, kind: "Higher low (structure)" });
@@ -2003,7 +2015,7 @@ const BUILDERS = { pz: stPZ, hc: stHC, ichifib: stIF, scalp: stSC, pa: stPA };
 /* ---------- common plan finisher (same decision ladder as the SMC engine) ---------- */
 function finishPlan(p, pd, P, ctx, base, S, st) {
   const n = p.n, i = n - 1, c = p.c[i], at = p.atr[i], tf = TFX();
-  const minRR = S.minRR != null ? S.minRR : P.minRR;
+  const minRR = st.minRR != null ? st.minRR : S.minRR != null ? S.minRR : P.minRR, allowLimit = st.allowLimit != null ? st.allowLimit : S.allowLimit;
   const out = Object.assign(base, { strategy: S.id, strategyName: S.name, confluences: st.conf || [], zone: st.zone || null, zoneKind: st.zoneKind || null, obs: [], fvgs: [],
     strat: { id: S.id, name: S.name, setup: st.setup || null, rows: st.rows || [], score: st.score != null ? st.score : null, scoreMax: st.scoreMax || null, gate: st.gate || null, minRR, rrOn: S.rrOn, pattern: st.pattern || null, fib: st.fib || null } });
   if (st.state === "avoid") return Object.assign(out, { signal: "AVOID", why: st.why });
@@ -2032,7 +2044,7 @@ function finishPlan(p, pd, P, ctx, base, S, st) {
   else if (st.gate) { signal = "WAIT"; why = st.gate; }
   else if (J.ok && rrNow < minRR) { signal = "WAIT"; why = `Confirmed (${J.name}), but at ${fp(fill)} the R:R to ${tgtName} is only ${rrNow.toFixed(2)} (min ${minRR}). Do not chase.`; }
   else if (J.ok) { signal = "BUY"; why = `${st.setup || zoneKind}: ${J.name}. ${J.detail || ""}`.trim(); }
-  else if (S.allowLimit && !P.smcBuyOnly) { signal = "BUY LIMIT"; why = inZone ? `Price is in the ${zk}; a limit at ${fp(entry)} is allowed by this strategy. ${J.detail || ""}`.trim() : `Limit at ${fp(entry)} in the ${zk} ${fp(zone.lo)}–${fp(zone.hi)}; invalid on a ${tf.execL} close below ${fp(stop)}.`; }
+  else if (allowLimit && !P.smcBuyOnly) { signal = "BUY LIMIT"; why = inZone ? `Price is in the ${zk}; a limit at ${fp(entry)} is allowed by this strategy. ${J.detail || ""}`.trim() : `Limit at ${fp(entry)} in the ${zk} ${fp(zone.lo)}–${fp(zone.hi)}; invalid on a ${tf.execL} close below ${fp(stop)}.`; }
   else { signal = "WAIT"; why = inZone ? `Price is in the ${zk}: wait for the confirmation. ${J.detail || ""}`.trim() : `Wait for price to reach the ${zk} ${fp(zone.lo)}–${fp(zone.hi)}, then for the confirmation. ${J.detail || ""}`.trim(); }
   if (J.ok && J.name) out.confluences = [...out.confluences, J.name];
   let weeklyWarn = null; const wk = base.weekly;
@@ -2105,7 +2117,7 @@ function backtestSignal(raw4h, coinDaily, btcPrep, btcTL, sig, cfg, opts = {}) {
     if (pb === "smc") {
       const a = smcAnalyze(windowPrep(p, i, 300), prepUntil(coinDaily, p.ct[i] + 1), P, { sym: sig.sym, rsPass: false, regime: regAtT(p.ct[i] + 1) || "Sideways", bt: true });
       if (!a || (a.signal !== "BUY" && a.signal !== "BUY LIMIT")) continue;
-      entry = a.entry; stop = a.stop; tp1 = a.tp1; tp2 = a.tp2; tp3 = a.tp3 || null;
+      entry = a.signal === "BUY" && a.fill > a.stop ? a.fill : a.entry; stop = a.stop; tp1 = a.tp1; tp2 = a.tp2; tp3 = a.tp3 || null; // BUY fills at the confirmation price, like the live signal
       if (a.signal === "BUY LIMIT") { fillBar = -1; for (let j = i + 1; j <= Math.min(p.n - 1, i + 6); j++) { if (p.l[j] <= entry) { fillBar = j; break; } if (p.c[j] < a.entryLo) break; } if (fillBar < 0) { i += 1; continue; } }
       s = true;
     } else {
@@ -2322,13 +2334,14 @@ async function scan(provider, cfg, ctx = {}, onProgress = () => {}) {
   // watchlist mode: every listed coin gets an SMC read, even when RS filters are not met (watch only, never a signal)
   const listWatch = listMode ? rs.filter(r => !cands.some(c => c.sym === r.sym) && !earlyWatch.includes(r.sym)).map(r => r.sym) : [];
   const h4Syms = [...new Set([...cands.map(c => c.sym), ...watchSyms, ...earlyWatch, ...listWatch])];
-  const h4Raw = await pool(h4Syms, ctx.concurrency || 4, async sym => ({ sym, p: sym === "BTCUSDT" && TFX().exec === "4h" ? btc4 : prepare(series(await provider.klines(sym, TFX().exec, 300), now), P) }),
+  const h4Raw = await pool(h4Syms, ctx.concurrency || 4, async sym => ({ sym, p: (q => windowPrep(q, q.n - 1, 300))(prepare(series(await provider.klines(sym, TFX().exec, 1000), now), P)) }),
     (n, tot) => onProgress(0.7 + 0.15 * n / tot, `Checking ${TFX().execL} ${n}/${tot} candidates…`));
   const h4d = {}; h4Raw.forEach(x => { if (x && !x.error) h4d[x.sym] = x.p; });
   // higher-timeframe context frame of the active strategy (Daily for swing strategies, 1H for scalping)
   const HTFD = {};
-  if (TFX().htf !== "1d") { const hr = await pool(h4Syms, ctx.concurrency || 4, async sym => ({ sym, p: prepare(series(await provider.klines(sym, TFX().htf, 300), now), P) }), (n, tot) => onProgress(0.84, `Checking ${TFX().htfL} context ${n}/${tot}…`)); hr.forEach(x => { if (x && !x.error) HTFD[x.sym] = x.p; }); }
-  const HTFP = sym => TFX().htf === "1d" ? daily[sym] : HTFD[sym];
+  { const hr = await pool(h4Syms, ctx.concurrency || 4, async sym => ({ sym, p: (q => windowPrep(q, q.n - 1, 300))(prepare(series(await provider.klines(sym, TFX().htf, 1000), now), P)) }), (n, tot) => onProgress(0.84, `Checking ${TFX().htfL} context ${n}/${tot}…`)); hr.forEach(x => { if (x && !x.error) HTFD[x.sym] = x.p; }); }
+  // candidates get a 1000-candle higher-timeframe frame so EMA 200 matches charting platforms; others fall back to the RS frame
+  const HTFP = sym => HTFD[sym] || (TFX().htf === "1d" ? daily[sym] : null);
 
   // 1H data only for coins whose price is at or near a 4H zone (entry trigger)
   const need1h = h4Syms.filter(sym => { const p = h4d[sym]; if (!p) return false; try { const a0 = smcAnalyze(p, HTFP(sym), P, { sym, rsPass: false, regime: effReg, frozen: ctx.frozen || {}, bt: true }); return !!(a0 && a0.zone && a0.signal !== "AVOID" && a0.price <= a0.zone.hi + a0.atr && a0.price >= a0.zone.lo - 0.5 * a0.atr); } catch (e) { return false; } });
@@ -2363,6 +2376,7 @@ async function scan(provider, cfg, ctx = {}, onProgress = () => {}) {
       const s = setupAt(p, q, pb, P); if (!s) continue;
       Object.assign(s, { sym: c.sym, rsRank: c.rank || null, rsScore: c.score != null ? c.score : null, candle: p.ct[q] + 1, regime: effReg });
       s.id = `SIG-${dayKey(s.candle).replace(/-/g, "")}-${pad(wibParts(s.candle).h)}${pad(wibParts(s.candle).mi)}-${s.sym.replace("USDT", "")}-${s.playbook}`;
+      s.strategy = s.strategy || stratOf().id;
       s.validUntil = s.candle + P.validBars * TFX().execMs;
       raw.push(s);
     }
@@ -2483,7 +2497,7 @@ async function scan(provider, cfg, ctx = {}, onProgress = () => {}) {
     at: now, params: P, regime, regimeChanged, brake, rs, cut, topN, earlyMovers, earlySmc, eventRisk: evRisk, signals, rejected, updates, leaders, todaySnap, summary, messages, warnings, backtest: bt, floatMap, smc, smcSignals, zoneWatch, positions, excluded, plansOut: smc.filter(a => a.plan && a.planNew).map(a => a.plan), universe: { eligible: uniAll, scanned: uni.length, mode: listMode ? "list" : "all", watchlist: listMode ? WL : null, missing: listMissing },
     exposure: { usedUsd, capUsd, takenCount: taken.length, drawdown: dd },
     btcSeries: { t: btc.t.slice(-150), c: btc.c.slice(-150), e50: btc.e50.slice(-150), e200: btc.e200.slice(-150) },
-    btcPrepForBacktest: btc, btcTL: tl, dailyPreps: TFX().htf === "1d" ? daily : HTFD, strategy: stratOf().id
+    btcPrepForBacktest: btc, btcTL: tl, dailyPreps: TFX().htf === "1d" ? Object.assign({}, daily, HTFD) : HTFD, strategy: stratOf().id
   };
 }
 
@@ -2539,7 +2553,7 @@ function edgeCheck(journal, opt = {}) {
   const last = rows.slice(-20).map(x => x.r);
   return { n, nBt: withBt.length, minN, winRate: n ? wins.length / n : null, avgR, sd, pf, avgWin, avgLoss, sumR: sum(rs), maxDD: dd, maxStreak, expR, expWin, liveOnBt, diff, t, status, label, diag, byPb, curve, expCurve, last20: last.length ? mean(last) : null, medDelay };
 }
-const API = { STRATS, STRAT_ORDER, stratOf, TFX, TFMS, brand: brandName, earlyCandidate, EXIT_MODEL, fvol, eventRisk, normEvents, inHours, REG_LABEL, regName, isStockToken, DEFAULTS, REGIME, PB_NAME, OPEN_STATUSES, scan, backtest, signalRecord, signalText, prepare, series, regimeTimeline, setupAt, fp, pct, dayKey, fmtWIB, fmtUTC, journalDrawdown, smcAnalyze, techAnalysis, priceAction, weeklyContext, ltfTrigger, backtestSignal, backtestCoin, coinTrades, poolStats, statsOf, btVerdict, PLAN_DEFAULTS, PLAN_OLD_DEFAULTS, planStatus, journalStats, closedR, edgeCheck, parseWatchlist, ind: { ema, sma, rsi, atr, adx, bbands, obv } };
+const API = { windowPrep, STRATS, STRAT_ORDER, stratOf, TFX, TFMS, brand: brandName, earlyCandidate, EXIT_MODEL, fvol, eventRisk, normEvents, inHours, REG_LABEL, regName, isStockToken, DEFAULTS, REGIME, PB_NAME, OPEN_STATUSES, scan, backtest, signalRecord, signalText, prepare, series, regimeTimeline, setupAt, fp, pct, dayKey, fmtWIB, fmtUTC, journalDrawdown, smcAnalyze, techAnalysis, priceAction, weeklyContext, ltfTrigger, backtestSignal, backtestCoin, coinTrades, poolStats, statsOf, btVerdict, PLAN_DEFAULTS, PLAN_OLD_DEFAULTS, planStatus, journalStats, closedR, edgeCheck, parseWatchlist, ind: { ema, sma, rsi, atr, adx, bbands, obv } };
 if (typeof module !== "undefined" && module.exports) module.exports = API; else root.RadarEngine = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);
 
@@ -2940,9 +2954,9 @@ async function analyzeOnDemand(sym, opts={}){
   if(!mcp){ say("Binance connector unavailable in this view: open the dashboard in claude.ai to analyse a pair."); return; }
   if(ODBUSY[sym]) return; ODBUSY[sym]=true; if(!opts.quiet&&VIEW!=="smc") go("smc"); say(`Analysing ${sym}…`);
   try{
-    const [r4,r1,rh]=await Promise.all([provider.klines(sym,EXEC,300),provider.klines(sym,HTF,300),provider.klines(sym,LTF,200).catch(()=>null)]);
+    const [r4,r1,rh]=await Promise.all([provider.klines(sym,EXEC,1000),provider.klines(sym,HTF,1000),provider.klines(sym,LTF,200).catch(()=>null)]);
     if(!r4.length) throw {message:"no 4H candles"};
-    const p=E.prepare(E.series(r4),CFG), d=E.prepare(E.series(r1),CFG);
+    const W3=q=>E.windowPrep(q,q.n-1,300), p=W3(E.prepare(E.series(r4),CFG)), d=W3(E.prepare(E.series(r1),CFG));
     const reg=((LAST&&LAST.regime)||(AUTORES&&AUTORES.regime)||{}).reg||"Sideways";
     const rr=((LAST&&LAST.rs)||(AUTORES&&AUTORES.rs)||[]).find(x=>x.sym===sym);
     const a=E.smcAnalyze(p,d,CFG,{sym,rsRank:null,rsPass:false,regime:reg,frozen:{},p1h:rh&&rh.length?E.prepare(E.series(rh),CFG):null});
@@ -4120,30 +4134,30 @@ const SRULES={
       "Stop di bawah zona (1× ATR), TP1–TP3 di likuiditas / swing high, R:R ke TP2 ≥ Min R:R di Settings. Sinyal playbook regime (trend pullback, mean reversion, breakout, capitulation) juga berjalan.",
       "Mesin sama persis dengan web app v2; hanya penyimpanan datanya terpisah."]},
   hc:{src:"trading-harmonic-code-kb (The Harmonic Code)",
-    en:["Patterns on 4H swing points (bullish only): Bat (B 0.382–0.5, D 0.886 XA), Gartley (B 0.618, D 0.786 XA), Cypher (C 1.272–1.414 of AB, D 0.786 XC), Butterfly (B 0.786, D 1.272–1.618 XA), Crab / Deep Crab (D 1.618 XA) and plain ABCD. Ratio tolerance ±0.02–0.03.",
-      "PRZ = cluster of the XA level and the nearest BC extension (plus AB=CD when it falls inside). At least two Fibonacci elements; width ≤ 2% for BTC/ETH and ≤ 4% for altcoins, otherwise the cluster is too weak.",
-      "Entry: a limit at the PRZ middle is allowed (swing style), or a market entry when ≥2 of 4 confirmators fire in the PRZ: reversal candle, RSI bullish divergence or RSI ≤ 25, volume spike ≥1.5×, 1H micro confirmation (CHoCH / sweep-and-reclaim).",
-      "Stop 2.5% beyond X (Gartley, Bat, Cypher) or below the PRZ low (Butterfly, Crab, ABCD); editable in Settings → Strategy. The pattern is invalid on a close below X / the PRZ.",
-      "Targets: TP1 0.382 AD, TP2 0.618 AD, TP3 point A (Cypher uses CD and point C). R:R to TP2 ≥ 1.5. Partial 50% / 30% / 20%, breakeven after TP1.",
+    en:["Patterns on 4H swing points (bullish only): Bat (B 0.382–0.5, D 0.886 XA), Gartley (B 0.618, D 0.786 XA), Cypher (C 1.272–1.414 of XA beyond A, D 0.786 XC), Butterfly (B 0.786, D 1.272–1.618 XA), Crab / Deep Crab (D 1.618 XA) and plain ABCD. Ratio tolerance ±0.02–0.03.",
+      "PRZ = cluster of the XA level and the nearest BC extension, or the XA level lying inside the pattern's BC extension range (plus AB=CD when it falls inside). At least two Fibonacci elements; width ≤ 2% for BTC/ETH and ≤ 4% for altcoins, otherwise the cluster is too weak.",
+      "Entry: a limit at the PRZ middle is allowed for XABCD patterns (swing style); plain ABCD is confirmation-only. Otherwise a market entry when ≥2 of 4 confirmators fire in the PRZ: reversal candle, RSI bullish divergence or RSI ≤ 25, volume spike ≥1.5×, 1H micro confirmation (CHoCH / sweep-and-reclaim).",
+      "Stop = the wider of 2.5% beyond X (Gartley, Bat, Cypher) or below the PRZ low (Butterfly, Crab, ABCD), and 1.5× ATR below the PRZ; the % is editable in Settings → Strategy. The pattern is invalid on a close below X / the PRZ.",
+      "Targets: TP1 0.382 AD, TP2 0.618 AD, TP3 point A (Cypher uses CD and point C). Min R:R to TP2 per pattern: Bat 2, Gartley 1.5, Cypher 1.5, Butterfly 2.5, Crab 3, ABCD 1.5. Partial 50% / 30% / 20%, breakeven after TP1.",
       "Shark is not automated (0XAB structure); check it manually."],
-    id:["Pola dari swing point 4H (bullish saja): Bat (B 0,382–0,5, D 0,886 XA), Gartley (B 0,618, D 0,786 XA), Cypher (C 1,272–1,414 dari AB, D 0,786 XC), Butterfly (B 0,786, D 1,272–1,618 XA), Crab / Deep Crab (D 1,618 XA) dan ABCD biasa. Toleransi rasio ±0,02–0,03.",
-      "PRZ = cluster level XA dan BC extension terdekat (ditambah AB=CD bila masuk). Minimal dua elemen Fibonacci; lebar ≤ 2% untuk BTC/ETH dan ≤ 4% untuk altcoin, selebihnya cluster dianggap lemah.",
-      "Entry: limit di tengah PRZ boleh (gaya swing), atau market saat ≥2 dari 4 konfirmator muncul di PRZ: candle reversal, divergence bullish RSI atau RSI ≤ 25, volume spike ≥1,5×, konfirmasi mikro 1H (CHoCH / sweep-and-reclaim).",
-      "Stop 2,5% di luar X (Gartley, Bat, Cypher) atau di bawah low PRZ (Butterfly, Crab, ABCD); bisa diubah di Settings → Strategy. Pola batal bila close di bawah X / PRZ.",
-      "Target: TP1 0,382 AD, TP2 0,618 AD, TP3 titik A (Cypher memakai CD dan titik C). R:R ke TP2 ≥ 1,5. Partial 50% / 30% / 20%, breakeven setelah TP1.",
+    id:["Pola dari swing point 4H (bullish saja): Bat (B 0,382–0,5, D 0,886 XA), Gartley (B 0,618, D 0,786 XA), Cypher (C 1,272–1,414 dari XA melewati A, D 0,786 XC), Butterfly (B 0,786, D 1,272–1,618 XA), Crab / Deep Crab (D 1,618 XA) dan ABCD biasa. Toleransi rasio ±0,02–0,03.",
+      "PRZ = cluster level XA dan BC extension terdekat, atau level XA yang berada di dalam rentang BC extension pola (ditambah AB=CD bila masuk). Minimal dua elemen Fibonacci; lebar ≤ 2% untuk BTC/ETH dan ≤ 4% untuk altcoin, selebihnya cluster dianggap lemah.",
+      "Entry: limit di tengah PRZ boleh untuk pola XABCD (gaya swing); ABCD biasa hanya setelah konfirmasi. Selain itu market saat ≥2 dari 4 konfirmator muncul di PRZ: candle reversal, divergence bullish RSI atau RSI ≤ 25, volume spike ≥1,5×, konfirmasi mikro 1H (CHoCH / sweep-and-reclaim).",
+      "Stop = yang lebih lebar antara 2,5% di luar X (Gartley, Bat, Cypher) atau di bawah low PRZ (Butterfly, Crab, ABCD), dan 1,5× ATR di bawah PRZ; persennya bisa diubah di Settings → Strategy. Pola batal bila close di bawah X / PRZ.",
+      "Target: TP1 0,382 AD, TP2 0,618 AD, TP3 titik A (Cypher memakai CD dan titik C). R:R minimum ke TP2 per pola: Bat 2, Gartley 1,5, Cypher 1,5, Butterfly 2,5, Crab 3, ABCD 1,5. Partial 50% / 30% / 20%, breakeven setelah TP1.",
       "Shark belum otomatis (struktur 0XAB); cek manual."]},
   ichifib:{src:"trading-ichimoku-kb + trading-fibonacci-kb",
     en:["One combined strategy. Daily direction: price above the Kumo and Tenkan ≥ Kijun. Below the Daily Kumo = no trade.",
       "4H setup: price above the Kumo (never inside it), Tenkan not below a falling Kijun, Kijun not flat. Chikou free and a bullish Kumo ahead strengthen the setup.",
       "Fibonacci on the last bullish 4H impulse (swing low → swing high, at least 3× ATR). The entry band is 38.2%–61.8%.",
       "Confluence score ≥3 of 5 before entry: price at the Fib band · S/R, Kijun or Kumo top inside the band · confirmation candle closed (or 1H CHoCH) · Daily trend aligned · volume ≥ average. Entry only after the confirmation candle closes; no limits.",
-      "Stop below the 78.6% level (0.25× ATR buffer). TP1 = the swing high, TP2 = 127.2% extension, TP3 = 161.8% extension. R:R to TP2 ≥ 2.0.",
+      "Stop at the nearest invalidation below the entry band: behind the Kijun, below the last swing low, or back inside the Kumo (0.25× ATR buffer); below Fib 78.6% only when none applies. TP1 = the swing high, TP2 = 127.2% extension, TP3 = 161.8% extension. R:R to TP2 ≥ 2.0.",
       "Management: breakeven at +1R, partial at TP1, trail on the Kijun or new swing lows. Do not chase price far from the Kijun."],
     id:["Satu strategi gabungan. Arah Daily: harga di atas Kumo dan Tenkan ≥ Kijun. Di bawah Kumo Daily = tidak trading.",
       "Setup 4H: harga di atas Kumo (tidak pernah di dalamnya), Tenkan tidak di bawah Kijun yang turun, Kijun tidak datar. Chikou bebas dan Kumo ke depan bullish memperkuat setup.",
       "Fibonacci pada impuls bullish 4H terakhir (swing low → swing high, minimal 3× ATR). Area entry 38,2%–61,8%.",
       "Skor konfluensi ≥3 dari 5 sebelum entry: harga di area Fib · S/R, Kijun atau atap Kumo di area itu · candle konfirmasi sudah close (atau CHoCH 1H) · tren Daily searah · volume ≥ rata-rata. Entry hanya setelah candle konfirmasi close; tanpa limit.",
-      "Stop di bawah level 78,6% (buffer 0,25× ATR). TP1 = swing high, TP2 = extension 127,2%, TP3 = extension 161,8%. R:R ke TP2 ≥ 2,0.",
+      "Stop di invalidasi terdekat di bawah area entry: di balik Kijun, di bawah swing low terakhir, atau kembali ke dalam Kumo (buffer 0,25× ATR); di bawah Fib 78,6% hanya bila tidak ada yang berlaku. TP1 = swing high, TP2 = extension 127,2%, TP3 = extension 161,8%. R:R ke TP2 ≥ 2,0.",
       "Manajemen: breakeven di +1R, partial di TP1, trailing di Kijun atau swing low baru. Jangan kejar harga yang jauh dari Kijun."]},
   scalp:{src:"trading-scalping-kb (Scalping Framework · Card 1 trend-following)",
     en:["Timeframes: 1H context → 15m setup → 5m timing. Trade only with the 1H trend (EMA 9 > 21 > 50, close above EMA 21); a bearish 1H = no trade.",
@@ -4175,7 +4189,7 @@ const SRULES={
 function renderStratRules(){ const el=$("gStrat"); if(!el) return;
   el.innerHTML=[STRAT.id,...E.STRAT_ORDER.filter(k=>k!==STRAT.id)].map(k=>{ const S=E.STRATS[k], R=SRULES[k], on=k===STRAT.id, T=S.tf;
     return `<article class="sr-card${on?" on":""}"><h3>${esc(S.name)} ${on?`<span class="chip good">${LL("Active","Aktif")}</span>`:`<button type="button" class="sm" data-strat="${k}">${LL("Switch to this strategy","Pakai strategi ini")}</button>`}</h3>
-      <div class="meta">${esc(S.tag)} · ${TFNAME(T.htf)} → ${TFNAME(T.exec)} → ${TFNAME(T.ltf)} · ${LL("Min R:R","R:R min")} ${S.minRR!=null?S.minRR:CFG.minRR} (TP${S.rrOn}) · ${S.allowLimit?LL("limit orders allowed","limit order boleh"):LL("confirmation only","hanya setelah konfirmasi")} · ${esc(R.src)}</div>
+      <div class="meta">${esc(S.tag)} · ${TFNAME(T.htf)} → ${TFNAME(T.exec)} → ${TFNAME(T.ltf)} · ${LL("Min R:R","R:R min")} ${k==="hc"?LL("per pattern","per pola"):(S.minRR!=null?S.minRR:CFG.minRR)} (TP${S.rrOn}) · ${S.allowLimit?LL("limit orders allowed","limit order boleh"):LL("confirmation only","hanya setelah konfirmasi")} · ${esc(R.src)}</div>
       ${on?`<ol>${(LANG==="id"?R.id:R.en).map(x=>`<li>${esc(x)}</li>`).join("")}</ol>`:""}</article>`; }).join("");
   const m=$("gStratMeta"); if(m) m.textContent=LL("Each strategy keeps its own signals, journal, positions and settings in this browser.","Setiap strategi punya sinyal, jurnal, posisi dan pengaturan sendiri di browser ini.");
 }
